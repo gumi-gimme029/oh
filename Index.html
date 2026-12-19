@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>地震モニター</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--bg:#10181d;--panel:#17222a;--line:#2a3a45;--text:#dfe7ea;--dim:#8ba0ab;--trace:#6cc4f0;--warn:#ffb347;--alert:#ff5a43}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:"Hiragino Sans","Yu Gothic","Noto Sans JP",sans-serif;display:flex;flex-direction:column;height:100vh}
+header{display:flex;align-items:center;gap:16px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:18px;margin:0;font-weight:600}
+.status{font-size:13px;color:var(--dim);display:flex;align-items:center;gap:6px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--dim)}
+.dot.on{background:var(--trace);box-shadow:0 0 6px var(--trace)}
+.tabs{margin-left:auto;display:flex;gap:4px}
+.tabs button{background:none;border:1px solid var(--line);color:var(--dim);padding:6px 14px;font:inherit;font-size:13px;cursor:pointer;border-radius:4px}
+.tabs button.act{color:var(--text);border-color:var(--trace);background:#1c2c36}
+.tabs button:focus-visible{outline:2px solid var(--trace)}
+#seis{width:100%;height:90px;display:block;border-bottom:1px solid var(--line);background:#0c1317}
+main{flex:1;display:flex;min-height:0}
+#list{width:380px;overflow-y:auto;border-right:1px solid var(--line);background:var(--panel)}
+#map{flex:1}
+.q{display:flex;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer;align-items:center}
+.q:hover,.q.sel{background:#1f303b}
+.q.new{animation:flash 2.5s}
+@keyframes flash{0%{background:#4a2a24}100%{background:transparent}}
+.badge{min-width:54px;height:54px;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#22343f;color:var(--trace);flex:none}
+.badge b{font-size:22px;line-height:1}
+.badge small{font-size:10px;color:var(--dim);margin-top:3px}
+.badge.m1{color:var(--warn)}.badge.m2{color:var(--alert);background:#3a2320}
+.info{min-width:0}
+.place{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta{font-size:12px;color:var(--dim);margin-top:3px;line-height:1.5}
+.tsu{color:var(--warn)}
+.empty{padding:24px 16px;color:var(--dim);font-size:14px;line-height:1.7}
+.eew{display:none;background:var(--alert);color:#fff;padding:10px 16px;font-size:14px;line-height:1.6}
+.eew.fc{background:#a86a12}
+.eew b{font-size:16px}
+.eew .areas{font-size:12px;opacity:.95;margin-top:2px}
+#mapwrap{flex:1;position:relative;min-width:0;min-height:0}
+#map{position:absolute;inset:0}
+#detail{display:none;position:absolute;left:0;right:0;bottom:0;max-height:52%;overflow-y:auto;background:rgba(23,34,42,.97);border-top:2px solid var(--trace);z-index:1000;padding:12px 16px}
+#detail h2{margin:0 0 2px;font-size:16px}
+#detail .sub{font-size:12px;color:var(--dim);margin-bottom:8px}
+#detail .x{float:right;background:none;border:1px solid var(--line);color:var(--dim);border-radius:4px;cursor:pointer;padding:2px 10px;font:inherit}
+.dtabs{display:flex;gap:4px;margin:8px 0}
+.dtabs button{background:none;border:1px solid var(--line);color:var(--dim);padding:4px 12px;font:inherit;font-size:12px;border-radius:4px;cursor:pointer}
+.dtabs button.act{color:var(--text);border-color:var(--trace)}
+.grp{display:flex;gap:10px;padding:6px 0;border-top:1px solid var(--line);font-size:13px;line-height:1.7}
+.grp .sc{flex:none;width:46px;height:30px;border-radius:5px;background:#22343f;color:var(--trace);display:flex;align-items:center;justify-content:center;font-weight:700}
+.grp .sc.m1{color:var(--warn)}.grp .sc.m2{color:var(--alert);background:#3a2320}
+.grp .pf{color:var(--dim);margin-right:4px}
+.grp .nm{margin-right:10px;display:inline-block}
+@media(max-width:760px){main{flex-direction:column}#list{width:100%;height:45%;border-right:0;border-bottom:1px solid var(--line);order:2}#mapwrap{order:1;min-height:240px}}
+@media(prefers-reduced-motion:reduce){.q.new{animation:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>地震モニター</h1>
+  <div class="status"><span class="dot" id="dot"></span><span id="st">接続中…</span></div>
+  <div class="tabs" role="tablist">
+    <button id="tJP" class="act" onclick="setSrc('jp')">日本（震度）</button>
+    <button id="tWW" onclick="setSrc('ww')">世界（M2.5以上）</button>
+  </div>
+</header>
+<div class="eew" id="eew" role="alert"></div>
+<canvas id="seis"></canvas>
+<main>
+  <div id="list"></div>
+  <div id="mapwrap"><div id="map"></div><div id="detail" aria-live="polite"></div></div>
+</main>
+
+<script>
+const SCALE={10:'1',20:'2',30:'3',40:'4',45:'5弱',50:'5強',55:'6弱',60:'6強',70:'7'};
+let src='jp', quakes={jp:[],ww:[]}, markers={}, selId=null, ws=null, amp=0, seenIds=new Set();
+
+// ---- map ----
+const map=L.map('map',{worldCopyJump:true}).setView([36,138],5);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{attribution:'© OpenStreetMap © CARTO',maxZoom:12}).addTo(map);
+const layer=L.layerGroup().addTo(map);
+
+// ---- seismograph trace ----
+const cv=document.getElementById('seis'),cx=cv.getContext('2d');
+let buf=[];
+function fit(){cv.width=cv.clientWidth*devicePixelRatio;cv.height=cv.clientHeight*devicePixelRatio;buf=new Array(Math.floor(cv.width/2)).fill(0)}
+addEventListener('resize',fit);fit();
+function tick(){
+  amp*=0.985;
+  buf.push((Math.random()-.5)*(2+amp*40));buf.shift();
+  const w=cv.width,h=cv.height,mid=h/2;
+  cx.clearRect(0,0,w,h);
+  cx.strokeStyle='#22333d';cx.lineWidth=1;cx.beginPath();cx.moveTo(0,mid);cx.lineTo(w,mid);cx.stroke();
+  cx.strokeStyle=amp>.3?'#ff5a43':'#6cc4f0';cx.lineWidth=1.5*devicePixelRatio;cx.beginPath();
+  buf.forEach((v,i)=>{const x=i*2,y=mid+v*devicePixelRatio;i?cx.lineTo(x,y):cx.moveTo(x,y)});
+  cx.stroke();
+  requestAnimationFrame(tick);
+}
+tick();
+
+// ---- helpers ----
+const pad=n=>String(n).padStart(2,'0');
+function fmt(d){return `${d.getMonth()+1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`}
+function rel(d){const s=(Date.now()-d)/1000;if(s<60)return'たった今';if(s<3600)return Math.floor(s/60)+'分前';if(s<86400)return Math.floor(s/3600)+'時間前';return Math.floor(s/86400)+'日前'}
+function setStatus(ok,t){document.getElementById('dot').className='dot'+(ok?' on':'');document.getElementById('st').textContent=t}
+function setSrc(s){
+  src=s;tJP.classList.toggle('act',s==='jp');tWW.classList.toggle('act',s==='ww');
+  closeDetail();render();map.setView(s==='jp'?[36,138]:[20,0],s==='jp'?5:2);
+}
+function kick(mag){amp=Math.max(amp,Math.min(1,mag/7))}
+
+// ---- Japan: P2P地震情報 ----
+function parseJP(e){
+  const q=e.earthquake;if(!q||!q.hypocenter)return null;
+  const h=q.hypocenter;
+  return{id:e.id,time:new Date(q.time.replace(/-/g,'/')),place:h.name||'震源調査中',
+    lat:h.latitude>-200?h.latitude:null,lon:h.longitude>-200?h.longitude:null,
+    mag:h.magnitude>=0?h.magnitude:null,depth:h.depth>=0?h.depth:null,
+    scale:q.maxScale>0?q.maxScale:null,tsunami:q.domesticTsunami,intensity:true,
+    points:e.points||[],issue:(e.issue&&e.issue.type)||''};
+}
+async function loadJP(){
+  try{
+    const r=await fetch('https://api.p2pquake.net/v2/history?codes=551&limit=40');
+    const j=await r.json();
+    const list=j.map(parseJP).filter(Boolean);
+    list.forEach(q=>{if(!seenIds.has(q.id))seenIds.add(q.id)});
+    quakes.jp=list;
+    if(src==='jp')render();
+    setStatus(true,'日本：受信中（更新 '+pad(new Date().getHours())+':'+pad(new Date().getMinutes())+'）');
+  }catch(e){setStatus(false,'日本のデータを取得できません。ネット接続を確認してください')}
+}
+function connectWS(){
+  try{ws=new WebSocket('wss://api.p2pquake.net/v2/ws')}catch(e){return}
+  ws.onmessage=ev=>{
+    const m=JSON.parse(ev.data);
+    if(m.code===551){
+      const q=parseJP(m);if(!q||quakes.jp.some(x=>x.id===q.id))return;
+      q.isNew=true;quakes.jp.unshift(q);quakes.jp.length=Math.min(quakes.jp.length,60);
+      kick(q.mag||5);if(src==='jp')render();notify(q);
+    }else if(m.code===556){
+      if(m.cancelled){hideEEW();return}
+      const h=m.earthquake&&m.earthquake.hypocenter;
+      showEEW({warn:true,name:h&&h.name,mag:h&&h.magnitude,depth:h&&h.depth,
+        areas:(m.areas||[]).map(a=>(a.pref||'')+' '+(a.name||'')),src:'P2P地震情報'});
+    }
+  };
+  ws.onclose=()=>setTimeout(connectWS,5000);
+}
+
+// ---- 緊急地震速報（予報・警報）: Wolfx経由のJMA配信 ----
+let eewTimer=null,eewWS=null;
+function hideEEW(){document.getElementById('eew').style.display='none'}
+function showEEW(o){
+  const el=document.getElementById('eew');
+  el.className='eew'+(o.warn?'':' fc');
+  const parts=[`<b>緊急地震速報（${o.warn?'警報':'予報'}）${o.final?' 最終報':''}${o.serial?' 第'+o.serial+'報':''}</b>`];
+  const d=[];
+  if(o.name)d.push('震源：'+o.name);
+  if(o.mag!=null&&o.mag!=='')d.push('M'+o.mag);
+  if(o.depth!=null&&o.depth!=='')d.push('深さ'+o.depth+'km');
+  if(o.maxInt)d.push('予想最大震度 '+o.maxInt);
+  if(d.length)parts.push(d.join('　'));
+  if(o.training)parts.push('（訓練報）');
+  let html=parts.join('<br>');
+  if(o.areas&&o.areas.length)html+=`<div class="areas">対象地域：${o.areas.join('、')}</div>`;
+  if(!o.warn)html+='<div class="areas">強い揺れに備えてください</div>';
+  el.innerHTML=html;el.style.display='block';
+  kick(o.warn?7:5);
+  clearTimeout(eewTimer);eewTimer=setTimeout(hideEEW,o.final?90000:120000);
+}
+function connectEEW(){
+  try{eewWS=new WebSocket('wss://ws-api.wolfx.jp/jma_eew')}catch(e){return}
+  eewWS.onmessage=ev=>{
+    let m;try{m=JSON.parse(ev.data)}catch(e){return}
+    if(!m||!m.Hypocenter)return;               // heartbeat等は無視
+    if(m.isCancel){hideEEW();return}
+    const t=m.OriginTime?new Date(m.OriginTime.replace(/-/g,'/')+' GMT+0900'):null;
+    if(t&&Date.now()-t>10*60000)return;        // 古い報は表示しない
+    showEEW({warn:!!m.isWarn,final:!!m.isFinal,serial:m.Serial,name:m.Hypocenter,mag:m.Magnitude,
+      depth:m.Depth,maxInt:m.MaxIntensity,training:!!m.isTraining,
+      areas:Array.isArray(m.WarnArea)?m.WarnArea.map(a=>a.Chiiki).filter(Boolean):[],src:'気象庁(Wolfx)'});
+  };
+  eewWS.onclose=()=>setTimeout(connectEEW,5000);
+}
+function notify(q){
+  if('Notification' in window&&Notification.permission==='granted')
+    new Notification('地震 '+q.place,{body:(q.scale?'最大震度'+SCALE[q.scale]:'')+(q.mag?' M'+q.mag:'')});
+}
+
+// ---- World: USGS ----
+async function loadWW(){
+  try{
+    const r=await fetch('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson');
+    const j=await r.json();
+    const prev=new Set(quakes.ww.map(q=>q.id));
+    quakes.ww=j.features.map(f=>({id:f.id,time:new Date(f.properties.time),place:f.properties.place||'不明',
+      lat:f.geometry.coordinates[1],lon:f.geometry.coordinates[0],depth:f.geometry.coordinates[2],
+      mag:f.properties.mag,tsunami:!!f.properties.tsunami,isNew:prev.size&&!prev.has(f.id)}));
+    quakes.ww.filter(q=>q.isNew).forEach(q=>kick(q.mag));
+    if(src==='ww')render();
+  }catch(e){}
+}
+
+// ---- render ----
+function render(){
+  const list=quakes[src],box=document.getElementById('list');
+  layer.clearLayers();markers={};
+  if(!list.length){box.innerHTML='<div class="empty">データを読み込んでいます…</div>';return}
+  box.innerHTML=list.map(q=>{
+    const big=src==='jp'?(q.scale>=50?'m2':q.scale>=40?'m1':''):(q.mag>=6?'m2':q.mag>=5?'m1':'');
+    const main=src==='jp'?(q.scale?SCALE[q.scale]:'–'):(q.mag!=null?q.mag.toFixed(1):'–');
+    const sub=src==='jp'?'震度':'M';
+    const meta=[];
+    if(src==='jp'&&q.mag!=null)meta.push('M'+q.mag);
+    if(q.depth!=null)meta.push('深さ'+(q.depth===0?'ごく浅い':Math.round(q.depth)+'km'));
+    return `<div class="q${q.isNew?' new':''}${q.id===selId?' sel':''}" data-id="${q.id}">
+      <div class="badge ${big}"><b>${main}</b><small>${sub}</small></div>
+      <div class="info"><div class="place">${q.place}</div>
+      <div class="meta">${fmt(q.time)}（${rel(q.time)}）<br>${meta.join('　')}${q.tsunami&&q.tsunami!=='None'&&q.tsunami!=='Unknown'&&q.tsunami!==false?'　<span class="tsu">津波情報あり</span>':''}</div></div></div>`;
+  }).join('');
+  box.querySelectorAll('.q').forEach(el=>el.onclick=()=>select(el.dataset.id));
+  list.forEach(q=>{
+    if(q.lat==null)return;
+    const m=q.mag||3,r=Math.max(5,m*3.2);
+    const col=m>=6?'#ff5a43':m>=5?'#ffb347':'#6cc4f0';
+    const c=L.circleMarker([q.lat,q.lon],{radius:r,color:col,weight:1.5,fillColor:col,fillOpacity:.3}).addTo(layer);
+    c.bindTooltip(q.place+(q.mag?' M'+q.mag:''));
+    c.on('click',()=>select(q.id));
+    markers[q.id]=c;
+  });
+  list.forEach(q=>q.isNew=false);
+}
+function select(id){
+  selId=id;
+  const q=quakes[src].find(x=>x.id===id);
+  document.querySelectorAll('.q').forEach(e=>e.classList.toggle('sel',e.dataset.id===id));
+  if(q&&q.lat!=null){map.flyTo([q.lat,q.lon],Math.max(map.getZoom(),6),{duration:.8});markers[id]&&markers[id].openTooltip()}
+  showDetail(q);
+}
+let dMode='area';
+function closeDetail(){document.getElementById('detail').style.display='none';selId=null}
+function showDetail(q){
+  const d=document.getElementById('detail');
+  if(!q){return}
+  d.style.display='block';
+  let h=`<button class="x" onclick="closeDetail()">閉じる</button><h2>${q.place}</h2>
+    <div class="sub">${fmt(q.time)}${q.mag!=null?'　M'+q.mag:''}${q.depth!=null?'　深さ'+(q.depth===0?'ごく浅い':Math.round(q.depth)+'km'):''}${q.scale?'　最大震度'+SCALE[q.scale]:''}</div>`;
+  if(!q.intensity){d.innerHTML=h+`<div class="sub">緯度 ${q.lat?.toFixed(2)}／経度 ${q.lon?.toFixed(2)}。世界の地震には震度データはありません。</div>`;return}
+  const pts=q.points||[];
+  const areaN=pts.filter(p=>p.isArea).length,stN=pts.length-areaN;
+  h+=`<div class="dtabs"><button id="dA" class="${dMode==='area'?'act':''}" onclick="dMode='area';showDetail(cur())">地域別（${areaN}）</button>
+      <button id="dS" class="${dMode==='st'?'act':''}" onclick="dMode='st';showDetail(cur())">観測点別（${stN}）</button></div>`;
+  const rows=pts.filter(p=>dMode==='area'?p.isArea:!p.isArea);
+  if(!rows.length){
+    h+=`<div class="sub">この情報には${dMode==='area'?'地域別':'観測点別'}の震度が含まれていません。${dMode==='st'?'観測点別は「震源・震度に関する情報」（詳細）の配信後に表示されます。':''}</div>`;
+  }else{
+    const by={};rows.forEach(p=>{(by[p.scale]=by[p.scale]||{});(by[p.scale][p.pref]=by[p.scale][p.pref]||[]).push(p.addr)});
+    Object.keys(by).map(Number).sort((a,b)=>b-a).forEach(s=>{
+      const cls=s>=50?'m2':s>=40?'m1':'';
+      h+=`<div class="grp"><div class="sc ${cls}">${SCALE[s]||'?'}</div><div>`+
+        Object.entries(by[s]).map(([pf,list])=>`<span class="pf">${pf}</span>`+list.map(n=>`<span class="nm">${n}</span>`).join('')).join('<br>')+`</div></div>`;
+    });
+  }
+  d.innerHTML=h;
+}
+function cur(){return quakes[src].find(x=>x.id===selId)}
+
+SCALE[46]='5弱~';
+loadJP();loadWW();connectWS();connectEEW();
+setInterval(loadJP,30000);setInterval(loadWW,60000);
+setInterval(()=>{if(quakes[src].length)render()},60000);
+if('Notification' in window&&Notification.permission==='default')document.addEventListener('click',()=>Notification.requestPermission(),{once:true});
+</script>
+</body>
+</html>
